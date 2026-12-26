@@ -9,15 +9,15 @@
 <meta name="apple-mobile-web-app-title" content="Mauro">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#7a1f1c">
-<link rel="apple-touch-icon" sizes="180x180" href="icone-mauro.png">
-<link rel="icon" href="icone-mauro.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icone-mauro-migros.png">
+<link rel="icon" href="icone-mauro-migros.png">
 <style>
-:root{--fond:#fff;--texte:#241615;--doux:#6f5b58;--trait:#eadfdc}
-@media(prefers-color-scheme:dark){:root{--fond:#1b1211;--texte:#f8efed;--doux:#bfa9a5;--trait:#3b2a28}}
+:root{--fond:#fff;--texte:#241615;--doux:#6f5b58;--trait:#eadfdc;--ouvert:#1d7a3a}
+@media(prefers-color-scheme:dark){:root{--fond:#1b1211;--texte:#f8efed;--doux:#bfa9a5;--trait:#3b2a28;--ouvert:#6fd48f}}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;background:var(--fond);color:var(--texte);font:19px/1.35 -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%}
 header{background:#7a1f1c;color:#fff;padding:calc(env(safe-area-inset-top) + 28px) 20px 24px}
-header div,main,footer{max-width:560px;margin:auto}
+header div,main,section,footer{max-width:560px;margin:auto}
 h1{font:700 34px/1.1 ui-serif,Georgia,serif;margin:0 0 4px}
 #date{margin:0;font-size:18px;color:#f6dcd8}
 #date::first-letter{text-transform:uppercase}
@@ -26,6 +26,12 @@ ul{list-style:none;margin:0;padding:0}
 li{padding:14px 0;border-bottom:1px solid var(--trait)}
 li:last-child{border:0}
 .message{font-size:24px;font-weight:600;margin:32px 0}
+section{padding:8px 20px 12px}
+h2{font:700 24px/1.2 ui-serif,Georgia,serif;margin:0;padding-top:20px;border-top:2px solid var(--trait)}
+#migros{font-weight:600;margin:8px 0 4px}
+#migros.ouvert{color:var(--ouvert)}
+#migros-note{margin:0 0 4px}
+.semaine{color:var(--doux);font-size:16px;margin:8px 0 0}
 footer{padding:12px 20px calc(env(safe-area-inset-bottom) + 24px);color:var(--doux);font-size:15px}
 a{color:inherit}
 </style>
@@ -33,9 +39,88 @@ a{color:inherit}
 <body>
 <header><div><h1>Mauro Traiteur</h1><p id="date"></p></div></header>
 <main id="menu" aria-live="polite"><p class="message">Chargement…</p></main>
+<section>
+  <h2>Migros Préverenges</h2>
+  <p id="migros"></p>
+  <p id="migros-note" hidden></p>
+  <p class="semaine" id="semaine"></p>
+  <p class="semaine" id="migros-lu"></p>
+</section>
 <footer>Menu repris du <a href="https://mauro-traiteur.ch/menus-du-jour/">site de Mauro Traiteur</a>.</footer>
 <script>
 "use strict";
+// --- Migros Préverenges ---
+// Horaires de secours, en minutes depuis minuit, de dimanche à samedi ; null = fermé
+let horaires = {
+  semaine: [null, [480, 1140], [480, 1140], [480, 1140], [480, 1140], [480, 1200], [480, 1080]],
+  speciaux: { "2026-12-31": [480, 1020], "2027-01-01": null, "2027-01-02": null }
+};
+function jourFerie(a, m, j) {   // jours fériés vaudois
+    var fixes = ["1-1", "1-2", "8-1", "12-25"]
+    if (fixes.indexOf(m + "-" + j) >= 0)
+        return true
+    // Pâques (calcul grégorien)
+    var g = a % 19, c = Math.floor(a / 100), e = a % 100
+    var h = (19 * g + c - Math.floor(c / 4) - Math.floor((c - Math.floor((c + 8) / 25) + 1) / 3) + 15) % 30
+    var l = (32 + 2 * (c % 4) + 2 * Math.floor(e / 4) - h - e % 4) % 7
+    var n = h + l - 7 * Math.floor((g + 11 * h + 22 * l) / 451) + 114
+    var jour = Date.UTC(a, m - 1, j) / 86400000
+    var paques = Date.UTC(a, Math.floor(n / 31) - 1, n % 31 + 1) / 86400000
+    // Vendredi saint, lundi de Pâques, Ascension, lundi de Pentecôte
+    if ([-2, 1, 39, 50].indexOf(jour - paques) >= 0)
+        return true
+    // Lundi du Jeûne fédéral : lendemain du 3e dimanche de septembre
+    return m === 9 && j >= 16 && j <= 22 && new Date(Date.UTC(a, m - 1, j)).getUTCDay() === 1
+}
+function etatMigros(horaires, a, m, j, minutes) {
+    function deux(n) { return (n < 10 ? "0" : "") + n }
+    function h(t) { return Math.floor(t / 60) + "h" + deux(t % 60) }
+    var cle = a + "-" + deux(m) + "-" + deux(j)
+    var connu = horaires.speciaux.hasOwnProperty(cle)
+    if (!connu && jourFerie(a, m, j))
+        return { ouvert: false, texte: "Jour férié : probablement fermé", note: "" }
+    var o = connu ? horaires.speciaux[cle] : horaires.semaine[new Date(Date.UTC(a, m - 1, j)).getUTCDay()]
+    if (!o)
+        return { ouvert: false, texte: "Fermé aujourd'hui", note: "" }
+    var demain = new Date(Date.UTC(a, m - 1, j + 1))
+    var veille = !connu && jourFerie(demain.getUTCFullYear(), demain.getUTCMonth() + 1, demain.getUTCDate())
+    var note = veille ? "Veille de jour férié : peut fermer plus tôt" : ""
+    for (var i = 0; i < o.length; i += 2) {   // une ou deux plages dans la journée
+        if (minutes < o[i])
+            return { ouvert: false, texte: "Fermé, ouvre à " + h(o[i]) + " (jusqu'à " + h(o[i + 1]) + ")", note: note }
+        if (minutes < o[i + 1])
+            return { ouvert: true, texte: "Ouvert jusqu'à " + h(o[i + 1]), note: note }
+    }
+    return { ouvert: false, texte: "Fermé depuis " + h(o[o.length - 1]), note: "" }
+}
+function semaineMigros(horaires) {   // ["Lundi à jeudi 8h–19h", ...]
+    var noms = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
+    function h(t) { return Math.floor(t / 60) + "h" + (t % 60 ? (t % 60 < 10 ? "0" : "") + t % 60 : "") }
+    var textes = noms.map(function (n, i) {
+        var o = horaires.semaine[(i + 1) % 7], r = []
+        if (!o)
+            return "fermé"
+        for (var k = 0; k < o.length; k += 2)
+            r.push(h(o[k]) + "–" + h(o[k + 1]))
+        return r.join(" et ")
+    })
+    var lignes = []
+    for (var i = 0; i < 7; i++) {
+        var debut = i
+        while (i < 6 && textes[i + 1] === textes[debut])
+            i++
+        lignes.push(noms[debut] + (i > debut ? (i > debut + 1 ? " à " : " et ") + noms[i].toLowerCase() : "") + " " + textes[debut])
+    }
+    return lignes
+}
+function horairesValides(x) {
+    function plages(o) {
+        return o === null || (Array.isArray(o) && o.length >= 2 && o.length % 2 === 0
+            && o.every(function (n) { return typeof n === "number" && n >= 0 && n <= 1440 }))
+    }
+    return !!x && Array.isArray(x.semaine) && x.semaine.length === 7 && x.semaine.every(plages) && x.semaine.some(function (o) { return o !== null })
+        && !!x.speciaux && Object.keys(x.speciaux).every(function (k) { return plages(x.speciaux[k]) })
+}
 const API = "https://mauro-traiteur.ch/wp-json/wp/v2/pages?slug=menus-du-jour&_fields=content";
 const MOIS = ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre"];
 const el = id => document.getElementById(id);
@@ -75,6 +160,41 @@ function message(texte) {
   el("menu").replaceChildren(p);
 }
 
+function afficherMigros() {
+  const p = {};
+  for (const x of new Intl.DateTimeFormat("en", { timeZone: "Europe/Zurich", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date()))
+    p[x.type] = Number(x.value);
+  const e = etatMigros(horaires, p.year, p.month, p.day, p.hour * 60 + p.minute);
+  el("migros").textContent = e.texte;
+  el("migros").className = e.ouvert ? "ouvert" : "";
+  el("migros-note").textContent = e.note;
+  el("migros-note").hidden = !e.note;
+  el("semaine").replaceChildren(...semaineMigros(horaires).map(t => {
+    const d = document.createElement("div");
+    d.textContent = t;
+    return d;
+  }));
+  el("migros-lu").textContent = horaires.lu
+    ? "Lu sur migros.ch le " + new Date(horaires.lu + "T12:00:00Z").toLocaleDateString("fr-CH", { timeZone: "Europe/Zurich", day: "numeric", month: "long" })
+    : "Horaires enregistrés en décembre 2026";
+}
+
+// Fichier écrit chaque nuit dans le dépôt par .github/workflows/horaires.yml.
+// Lu directement dans le dépôt, car GitHub Pages ne se reconstruit pas après cette écriture.
+async function chargerMigros() {
+  const compte = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i);
+  if (!compte) return;
+  const depot = location.pathname.split("/")[1] || location.hostname;
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${compte[1]}/${depot}/HEAD/horaires-migros.json`);
+    if (!r.ok) return;
+    const x = await r.json();
+    if (!horairesValides(x)) return;
+    horaires = x;
+    afficherMigros();
+  } catch (e) { }   // les derniers horaires connus restent affichés
+}
+
 async function charger() {
   if (enCours) return;
   enCours = true;
@@ -102,8 +222,11 @@ async function charger() {
     enCours = false;
   }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) charger(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { afficherMigros(); charger(); chargerMigros(); } });
+setInterval(afficherMigros, 30000);
+afficherMigros();
 charger();
+chargerMigros();
 </script>
 </body>
 </html>
