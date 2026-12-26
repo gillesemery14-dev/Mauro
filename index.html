@@ -44,7 +44,7 @@ a{color:inherit}
   <p id="migros"></p>
   <p id="migros-note" hidden></p>
   <p class="semaine" id="semaine"></p>
-  <p class="semaine" id="migros-lu"></p>
+  <p class="semaine" id="migros-lu" hidden></p>
 </section>
 <footer>Menu repris du <a href="https://mauro-traiteur.ch/menus-du-jour/">site de Mauro Traiteur</a>.</footer>
 <script>
@@ -174,15 +174,24 @@ function afficherMigros() {
     d.textContent = t;
     return d;
   }));
-  el("migros-lu").textContent = horaires.lu
-    ? "Lu sur migros.ch le " + new Date(horaires.lu + "T12:00:00Z").toLocaleDateString("fr-CH", { timeZone: "Europe/Zurich", day: "numeric", month: "long" })
-    : "Horaires enregistrés en décembre 2026" + raison;
+  // Rien à signaler tant que la lecture marche et que les horaires sont récents
+  const age = horaires.lu ? (Date.now() - Date.parse(horaires.lu)) / 864e5 : 0;
+  const date = horaires.lu
+    ? new Date(horaires.lu + "T12:00:00Z").toLocaleDateString("fr-CH", { timeZone: "Europe/Zurich", day: "numeric", month: "long", year: "numeric" })
+    : "décembre 2026";
+  const alerte = raison || (lectureFinie && age > 10 ? "mise à jour en panne" : "");
+  el("migros-lu").textContent = alerte ? `Horaires de ${horaires.lu ? "migros.ch du " : ""}${date} (${alerte})` : "";
+  el("migros-lu").hidden = !alerte;
 }
 
 // Fichier écrit chaque nuit dans le dépôt par .github/workflows/horaires.yml.
 // Lu dans le dépôt (toujours à jour) et à côté de la page (copie de la dernière
 // mise en ligne) : on garde le plus récent des deux.
-let raison = "";
+let raison = "", lectureFinie = false;
+try {   // derniers horaires lus sur cet appareil, affichés dès l'ouverture
+  const x = JSON.parse(localStorage.getItem("horaires-migros"));
+  if (horairesValides(x) && /^\d{4}-\d\d-\d\d$/.test(x.lu)) horaires = x;
+} catch (e) { }
 async function lireHoraires(adresse) {
   const stop = new AbortController();
   const minuteur = setTimeout(() => stop.abort(), 15000);
@@ -206,7 +215,9 @@ async function chargerMigros() {
   ]);
   const lus = essais.filter(e => e.status === "fulfilled").map(e => e.value).sort((a, b) => a.lu < b.lu ? 1 : -1);
   if (lus.length && !(horaires.lu > lus[0].lu)) horaires = lus[0];
-  raison = lus.length ? "" : " (lecture impossible : " + essais.map(e => e.reason.message).join(", ") + ")";
+  try { if (horaires.lu) localStorage.setItem("horaires-migros", JSON.stringify(horaires)); } catch (e) { }
+  lectureFinie = true;
+  raison = lus.length ? "" : "lecture impossible : " + essais.map(e => e.reason.message).join(", ");
   afficherMigros();
 }
 
