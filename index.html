@@ -16,8 +16,8 @@
 @media(prefers-color-scheme:dark){:root{--fond:#1b1211;--texte:#f8efed;--doux:#bfa9a5;--trait:#3b2a28;--ouvert:#6fd48f}}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;background:var(--fond);color:var(--texte);font:19px/1.35 -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%}
-header{background:#7a1f1c;color:#fff;padding:calc(env(safe-area-inset-top) + 28px) 20px 24px}
-header div,main,section,footer{max-width:560px;margin:auto}
+header{background:#7a1f1c;color:#fff;padding:calc(env(safe-area-inset-top) + 28px) 0 24px}
+header div,main,section,footer{max-width:600px;margin:auto;padding-left:20px;padding-right:20px}
 h1{font:700 34px/1.1 ui-serif,Georgia,serif;margin:0 0 4px}
 #date{margin:0;font-size:18px;color:#f6dcd8}
 #date::first-letter{text-transform:uppercase}
@@ -176,23 +176,38 @@ function afficherMigros() {
   }));
   el("migros-lu").textContent = horaires.lu
     ? "Lu sur migros.ch le " + new Date(horaires.lu + "T12:00:00Z").toLocaleDateString("fr-CH", { timeZone: "Europe/Zurich", day: "numeric", month: "long" })
-    : "Horaires enregistrés en décembre 2026";
+    : "Horaires enregistrés en décembre 2026" + raison;
 }
 
 // Fichier écrit chaque nuit dans le dépôt par .github/workflows/horaires.yml.
-// Lu directement dans le dépôt, car GitHub Pages ne se reconstruit pas après cette écriture.
+// Lu dans le dépôt (toujours à jour) et à côté de la page (copie de la dernière
+// mise en ligne) : on garde le plus récent des deux.
+let raison = "";
+async function lireHoraires(adresse) {
+  const stop = new AbortController();
+  const minuteur = setTimeout(() => stop.abort(), 15000);
+  try {
+    const r = await fetch(adresse + "?t=" + Date.now(), { signal: stop.signal, cache: "no-store" });
+    if (!r.ok) throw new Error("erreur " + r.status);
+    const x = await r.json();
+    if (!horairesValides(x) || !/^\d{4}-\d\d-\d\d$/.test(x.lu)) throw new Error("fichier illisible");
+    return x;
+  } finally {
+    clearTimeout(minuteur);
+  }
+}
 async function chargerMigros() {
   const compte = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i);
   if (!compte) return;
   const depot = location.pathname.split("/")[1] || location.hostname;
-  try {
-    const r = await fetch(`https://raw.githubusercontent.com/${compte[1]}/${depot}/HEAD/horaires-migros.json`);
-    if (!r.ok) return;
-    const x = await r.json();
-    if (!horairesValides(x)) return;
-    horaires = x;
-    afficherMigros();
-  } catch (e) { }   // les derniers horaires connus restent affichés
+  const essais = await Promise.allSettled([
+    lireHoraires(`https://raw.githubusercontent.com/${compte[1]}/${depot}/HEAD/horaires-migros.json`),
+    lireHoraires("horaires-migros.json")
+  ]);
+  const lus = essais.filter(e => e.status === "fulfilled").map(e => e.value).sort((a, b) => a.lu < b.lu ? 1 : -1);
+  if (lus.length && !(horaires.lu > lus[0].lu)) horaires = lus[0];
+  raison = lus.length ? "" : " (lecture impossible : " + essais.map(e => e.reason.message).join(", ") + ")";
+  afficherMigros();
 }
 
 async function charger() {
